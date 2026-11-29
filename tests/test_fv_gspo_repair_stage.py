@@ -175,6 +175,12 @@ def test_distill_repair_uses_questions_and_code_instead_of_stub(tmp_path: Path) 
         source,
     )
     assert correction == "print('verified two')"
+    assert module.load_reference_correction(
+        task_dir, {"id": "qc-0001", "candidate_file": "solution.py"}, source
+    ) == "print('one')"
+    assert module.load_reference_correction(
+        task_dir, {"id": "qc-0003", "candidate_file": "solution.py"}, source
+    ) is None
 
 
 def test_repair_stage_rejects_unverified_correction(tmp_path: Path) -> None:

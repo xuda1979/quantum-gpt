@@ -73,12 +73,6 @@ def _load_jsonl(path: Path) -> list:
     return records
 
 
-from training.grpo_utils import (  # noqa: E402
-    extract_behavior_hints_from_test_source,
-    summarize_python_interface,
-)
-
-
 def _load_jsonl(path: Path) -> list[dict[str, Any]]:
     records: list[dict[str, Any]] = []
     if not path.is_file():
@@ -217,9 +211,8 @@ def _strip_stub(source: str) -> str:
 _REFERENCE_SCAN_CACHE: dict = dict()
 
 
-def _compilable_reference_codes(source: Path) -> list:
-    """[code, ...] in file order for every jsonl record whose non-blank code
-    COMPILES.
+def _compilable_reference_codes(source: Path) -> dict[int, str]:
+    """Map physical JSONL line numbers to non-blank references that compile.
 
     COMPILE-only, never executed: verifying by EXECuting every record was
     measured at 75+ CPU-minutes for ONE repair-source preflight process
@@ -233,13 +226,13 @@ def _compilable_reference_codes(source: Path) -> list:
     try:
         stat = source.stat()
     except OSError:
-        return []
+        return {}
     key = (str(source), stat.st_mtime_ns, stat.st_size)
     cached = _REFERENCE_SCAN_CACHE.get(key)
     if cached is not None:
         return cached
-    eligible: list = []
-    for line in source.read_text(encoding="utf-8").splitlines():
+    eligible: dict[int, str] = {}
+    for line_number, line in enumerate(source.read_text(encoding="utf-8").splitlines(), 1):
         if not line.strip():
             continue
         try:
@@ -255,7 +248,7 @@ def _compilable_reference_codes(source: Path) -> list:
             compile(code, "<distill-source>", "exec")
         except (SyntaxError, ValueError):
             continue
-        eligible.append(code)
+        eligible[line_number] = code
     _REFERENCE_SCAN_CACHE[key] = eligible
     return eligible
 
@@ -268,8 +261,8 @@ def load_reference_correction(
     Priority: (1) the task's OWN verified reference candidate file -- the
     on-task correction target -- unless it is a comment-only training STUB
     (a stub teaches nothing; the distill record is the fallback, per B-241);
-    (2) otherwise the LAST record in ``source`` (a questions+code JSONL)
-    whose code compiles -- COMPILE-only, never executed here (see
+    (2) otherwise the numbered ``qc-N`` record in the source JSONL if its
+    code compiles. Compilation never executes the reference (see
     _compilable_reference_codes). Returns None when neither source yields
     usable code.
     """
@@ -280,14 +273,14 @@ def load_reference_correction(
             candidate = path.read_text(encoding="utf-8")
             if _strip_stub(candidate):
                 return candidate
-    if source is not None and str(meta.get("id") or "").startswith("qc-"):
+    task_id = str(meta.get("id") or "")
+    number = task_id[3:]
+    if source is not None and task_id.startswith("qc-") and number.isascii() and number.isdecimal():
         # B-241 contract (preflight docstring): the distill reference jsonl
         # is the correction source for qc-NNNN ids ONLY. A non-qc task
         # without its own candidate_file is UNearnable and must fail the
         # launch gate, not be rescued by a generic record.
-        eligible = _compilable_reference_codes(Path(source))
-        if eligible:
-            return eligible[-1]
+        return _compilable_reference_codes(Path(source)).get(int(number))
     return None
 
 
@@ -317,6 +310,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from training.grpo_utils import (
+        extract_behavior_hints_from_test_source,
+        summarize_python_interface,
+    )
+
     args = parse_args(argv)
     if not args.queue.is_file():
         print(f"error: repair queue not found: {args.queue}", file=sys.stderr)
@@ -398,7 +396,7 @@ def main(argv: list[str] | None = None) -> int:
         correction = ask_teacher(args.teacher_command, record, task_dir)
         corrected_by = "teacher"
         if correction is None:
-            correction = load_reference_correction(task_dir, meta)
+            correction = load_reference_correction(task_dir, meta, DEFAULT_REFERENCE_JSONL)
             corrected_by = "reference"
         if correction is None or not correction.strip():
             print(f"skip {task_id}: no correction source available", file=sys.stderr)

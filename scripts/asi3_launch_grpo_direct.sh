@@ -121,6 +121,10 @@ export LOGIT_CLIP="${ASI3_SAPO_LOGIT_CLIP:-50.0}"
 # reports/sapo-relaunch-package-lr2e4-2026-08-25.md. The v7-targeted10 file
 # remains the manifest source and stays deploy-required.
 export BENCHMARK_FILE="${ASI3_SAPO_BENCHMARK_FILE:-evals/benchmarks/quantum_grpo_training_v8_holdout_adjacent.txt}"
+export VERIFIED_TASK_MANIFEST="${ASI3_SAPO_VERIFIED_TASK_MANIFEST:-}"
+if [[ -n "$VERIFIED_TASK_MANIFEST" && "$VERIFIED_TASK_MANIFEST" != /* ]]; then
+  export VERIFIED_TASK_MANIFEST="$NAS_ROOT/$VERIFIED_TASK_MANIFEST"
+fi
 # In-loop repair samples come from a different prompt and therefore cannot be
 # credited with the original rollout's log-probability. Keep them out of the
 # on-policy SAPO update; the repair sidecar may consume them later via SFT/DPO.
@@ -253,8 +257,12 @@ if [[ "$1" == "launch" ]]; then
     "$NAS_ROOT/evals/benchmarks/quantum_generalization_holdout_v3_multi_framework.txt"
     "$NAS_ROOT/evals/benchmarks/qwen36_27b_quantum_holdout_v1.txt"
     "$NAS_ROOT/evals/benchmarks/sapo_promotion_holdout_v1_18.txt"
-    "$NAS_ROOT/data/generated/quantum_dedup_1k_glm52_soft_distill_v3_verified_nologit_v3/questions_and_code.jsonl"
   )
+  if [[ -n "$VERIFIED_TASK_MANIFEST" ]]; then
+    required_files+=("$VERIFIED_TASK_MANIFEST" "$NAS_ROOT/training/task_admission.py")
+  else
+    required_files+=("$NAS_ROOT/data/generated/quantum_dedup_1k_glm52_soft_distill_v3_verified_nologit_v3/questions_and_code.jsonl")
+  fi
   for required_file in "${required_files[@]}"; do
     if [[ ! -f "$required_file" ]]; then
       echo "[asi3] ERROR: required launch file missing: $required_file" >&2
@@ -272,7 +280,7 @@ if [[ "$1" == "launch" ]]; then
   for _qf in "${qc_tasks[@]}"; do
     [ -f "$_qf" ] && qc_found=1 && break
   done
-  if [ "$qc_found" != "1" ]; then
+  if [[ -z "$VERIFIED_TASK_MANIFEST" && "$qc_found" != "1" ]]; then
     echo "PREFLIGHT FAIL: no evals/tasks/<domain>/qc-NNNN/task.json found -- repair stage has nothing to load (B-241)" >&2
     exit 1
   fi
@@ -297,15 +305,21 @@ if [[ "$1" == "launch" ]]; then
   # itself so this gate cannot drift from the consumer's definition. The
   # gate verifies by COMPILING record code, never executing it (the exec
   # variant burned 75+ CPU-min per process, 2026-09-20).
-  python3 "$NAS_ROOT/scripts/sapo_repair_source_preflight.py" \
+  admission_args=()
+  if [[ -n "$VERIFIED_TASK_MANIFEST" ]]; then
+    admission_args=(--verified-task-manifest "$VERIFIED_TASK_MANIFEST" --check-runtime)
+  fi
+  "${TRAINER_PY}" "$NAS_ROOT/scripts/sapo_repair_source_preflight.py" \
     --manifest "$NAS_ROOT/$BENCHMARK_FILE" \
-    --tasks-dir "$FV_GSPO_TASKS_DIR"
+    --tasks-dir "$FV_GSPO_TASKS_DIR" \
+    "${admission_args[@]}"
 
   # The generated manifest records the exact third-party imports used by its
   # verified reference programs. Refuse to spend a rollout on tasks whose
   # runtime is absent from ASI3 (the v5 run discarded its first group because
   # cirq/qiskit/stim were not installed).
-  python3 - "$NAS_ROOT/$BENCHMARK_FILE" <<'PY'
+  if [[ -z "$VERIFIED_TASK_MANIFEST" ]]; then
+    python3 - "$NAS_ROOT/$BENCHMARK_FILE" <<'PY'
 import hashlib
 import importlib.util
 import json
@@ -378,6 +392,7 @@ if digest.hexdigest() != expected_contract:
     raise SystemExit(f"manifest task contract hash mismatch: {manifest}")
 print("[asi3] runtime imports verified: " + ",".join(required))
 PY
+  fi
 
   promotion_benchmarks=(
     "$NAS_ROOT/evals/benchmarks/quantum_generalization_holdout_v1.txt"
@@ -486,6 +501,8 @@ echo "[asi3] RESUME_FROM=${RESUME_FROM:-none} ADAPTER_INIT=${ADAPTER_INIT:-none}
 # all_fail_without_repair breaker stopped the runs hours later. Ensure it is
 # alive BEFORE the trainer starts; relaunch idempotently if dead. The trainer
 # additionally alarms per-step (step-record flag sidecar_alive + log line).
-echo "[asi3] ensuring repair sidecar alive before trainer launch (boot guard)..."
-bash "$NAS_ROOT/scripts/sapo_ensure_repair_sidecar.sh" "$OUT" "$LOGDIR" 2>&1 | sed 's/^/[asi3] /' || true
+if [[ "$1" == "launch" ]]; then
+  echo "[asi3] ensuring repair sidecar alive before trainer launch (boot guard)..."
+  bash "$NAS_ROOT/scripts/sapo_ensure_repair_sidecar.sh" "$OUT" "$LOGDIR" 2>&1 | sed 's/^/[asi3] /' || true
+fi
 bash "$LAUNCHER" "$1"

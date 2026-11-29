@@ -263,6 +263,11 @@ if [[ "${RESUME_STATE:-}" != "" ]]; then
   RESUME_FLAGS+=(--resume-state "$RESUME_STATE")
   log "RESUME_STATE=$RESUME_STATE"
 fi
+ADMISSION_FLAGS=()
+if [[ -n "${VERIFIED_TASK_MANIFEST:-}" ]]; then
+  ADMISSION_FLAGS=(--verified-task-manifest "$VERIFIED_TASK_MANIFEST"
+                   --tasks-dir "${FV_GSPO_TASKS_DIR:-evals/tasks}")
+fi
 
 # ---- stop subcommand ----
 if [[ "${1:-}" == "stop" ]]; then
@@ -548,6 +553,7 @@ nohup "${RUN_CMD[@]}" \
   --target-modules q_proj v_proj o_proj gate_proj up_proj down_proj \
   --freeze-param-regex '.*\.(mlp\.gate|router)\..*' \
   --benchmark-file "$BENCHMARK_FILE" \
+  "${ADMISSION_FLAGS[@]}" \
   --domain-filter quantum \
   --curriculum-ema-decay "$CURRICULUM_EMA_DECAY" \
   --curriculum-min-weight "$CURRICULUM_MIN_WEIGHT" \
