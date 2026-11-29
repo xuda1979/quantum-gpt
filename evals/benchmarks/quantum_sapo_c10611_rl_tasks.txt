@@ -1,0 +1,31 @@
+# Verified task source outputs/C10611_rl_admission_manifest.json
+# verified_task_manifest_sha256=477194ba8726a7ad5c71e44144c3c237aecd661504a1e15341ec868a980a5482
+# C-10611 training tasks for the staged C-10612 run.
+qg_aer_bell_counts
+qg_aer_noise_depolarizing
+qg_aer_statevector_snapshot
+qg_amplitude_damping_t1
+qg_barrier_grouping
+qg_basis_translate_rzz
+qg_bell_choi_validation
+qg_cnot_dihedral_phase
+qg_dag_node_census
+qg_entropy_marginal
+qg_estimator_observables
+qg_fidelity_interference
+qg_hellinger_distinguish
+qg_parameter_bind_circuit
+qg_pauli_evolve_expect
+qg_phase_oracle_3sat
+qg_primitive_counts_batch
+qg_qasm2_dump_parse
+qg_qft_signal_swap
+qg_qpy_roundtrip
+qg_random_unitary_seed
+qg_sf_decomposition_reuse
+qg_stabilizer_clifford_compose
+qg_statevector_partial_trace_order
+qg_swap_strategy_layout
+qg_synthesis_clifford_t
+qg_transpile_depth_ring
+qg_w_state_3q
